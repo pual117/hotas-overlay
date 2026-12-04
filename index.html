@@ -53,7 +53,7 @@ body.setup{overflow:auto;background:#1b2224}
 .ov .gcell{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;align-items:center;gap:6px}
 .ov .gbox{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
 .ov canvas{display:block}
-.reads{display:flex;gap:8px}
+.reads{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}
 .win{display:flex;align-items:baseline;gap:6px;background:var(--face);border-radius:2px;padding:2px 7px;
   box-shadow:inset 0 1px 3px rgba(0,0,0,.8),0 0 0 1px var(--enamel-lo);font-variant-numeric:tabular-nums}
 .win span{font-size:11px;color:var(--paint-dim)}
@@ -128,6 +128,10 @@ table.map label,table.map td:first-child{white-space:nowrap}
 textarea{width:100%;height:90px;font:13px/1.3 Consolas,monospace;background:var(--face);color:var(--paint);border:1px solid #3e4b4e;border-radius:3px;padding:6px}
 .preview{position:sticky;top:24px}
 .note{font-size:15px;color:#8fa3a0}
+.src{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;max-width:24em}
+.pair{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.su button:disabled{opacity:.35;cursor:default}
+table.map input.lbw{width:12em}
 </style>
 </head>
 <body>
@@ -139,12 +143,11 @@ const DEFAULT = {
   x: {axis:0, inv:false, label:'Roll',  sub:''},
   y: {axis:1, inv:false, label:'Pitch', sub:''},
   sliders: [
-    {axis:2, inv:true,  label:'Throttle', sub:'', mode:'throttle', dir:'v'},
-    {axis:5, inv:false, label:'Rudder',   sub:'', mode:'center',   dir:'h'}
+    {src:'axis', axis:2, neg:-1, pos:-1, inv:true,  label:'Throttle', sub:'', mode:'throttle', dir:'v'},
+    {src:'axis', axis:5, neg:-1, pos:-1, inv:false, label:'Rudder',   sub:'', mode:'center',   dir:'h'}
   ],
-  hat: 9,
-  buttons: 12,
-  labels: '',
+  hat: 9,            // axis index, -1 = none, -2 = D-pad buttons 13-16
+  btns: Array.from({length:12}, (_,i) => ({b:i, label:''})),
   bg: 'panel',
   trail: true,
   w: 460,
@@ -157,7 +160,17 @@ const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').repl
 
 const hp = new URLSearchParams(location.hash.slice(1));
 let cfg = structuredClone(DEFAULT);
-if (hp.get('cfg')) { try { cfg = Object.assign(cfg, b64d(hp.get('cfg'))); } catch(e){} }
+if (hp.get('cfg')) { try {
+  const u = b64d(hp.get('cfg'));
+  // URLs made before the switch list stored a count and a comma-separated legend string
+  if (!Array.isArray(u.btns) && ('buttons' in u || 'labels' in u)){
+    const names = String(u.labels || '').split(',').map(t => t.trim());
+    u.btns = Array.from({length: +u.buttons || 0}, (_,i) => ({b:i, label: names[i] || ''}));
+  }
+  delete u.buttons; delete u.labels;
+  cfg = Object.assign(cfg, u);
+} catch(e){} }
+cfg.sliders.forEach(m => { m.src = m.src || 'axis'; if (m.neg == null) m.neg = -1; if (m.pos == null) m.pos = -1; });
 const SETUP = hp.has('setup') || !window.obsstudio;
 
 const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; };
@@ -172,9 +185,19 @@ function currentPad(){
   return ps.find(p => p.axes.length >= 3) || ps[0] || null;
 }
 const ax = (p, m) => { let v = (p && p.axes[m.axis]) || 0; v = Math.max(-1, Math.min(1, v)); return m.inv ? -v : v; };
+const bval = (p, i) => { const b = p && i >= 0 && p.buttons[i]; return b ? (b.value || (b.pressed ? 1 : 0)) : 0; };
+// A slot reads either one axis or a button pair (plus minus minus); analog triggers give partial values
+const sv = (p, m) => { if (m.src !== 'buttons') return ax(p, m); const v = Math.max(-1, Math.min(1, bval(p, m.pos) - bval(p, m.neg))); return m.inv ? -v : v; };
+const DPAD = {'0,-1':0,'1,-1':1,'1,0':2,'1,1':3,'0,1':4,'-1,1':5,'-1,0':6,'-1,-1':7};
 // Chromium on Windows reports a DirectInput hat as one axis: -1 = up, stepping 2/7 clockwise, >1 = centred
 function hatDir(p){
-  if (!p || cfg.hat < 0 || cfg.hat >= p.axes.length) return -1;
+  if (!p) return -1;
+  if (cfg.hat === -2){   // standard gamepad mapping: buttons 12-15 are D-pad up, down, left, right
+    const on = i => !!(p.buttons[i] && p.buttons[i].pressed);
+    const k = ((on(15)?1:0) - (on(14)?1:0)) + ',' + ((on(13)?1:0) - (on(12)?1:0));
+    return k in DPAD ? DPAD[k] : -1;
+  }
+  if (cfg.hat < 0 || cfg.hat >= p.axes.length) return -1;
   const v = p.axes[cfg.hat];
   if (v > 1.05 || v < -1.05) return -1;
   return ((Math.round((v + 1) / (2/7)) % 8) + 8) % 8;
@@ -223,9 +246,9 @@ function buildOverlay(host){
   });
 
   let btnEls = [], hatEl = null;
-  if (cfg.buttons > 0 || cfg.hat >= 0){
+  if (cfg.btns.length || cfg.hat !== -1){
     const row = el('div','btns');
-    if (cfg.hat >= 0){
+    if (cfg.hat !== -1){
       const tri = r => `<path class="h${r}" d="M15 4 L19 9 L11 9 Z" transform="rotate(${r*45} 15 15)"/>`;
       hatEl = el('div','hat', `<svg viewBox="0 0 30 30" width="30" height="30">
         <defs><linearGradient id="hc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c3032"/><stop offset="1" stop-color="#151819"/></linearGradient></defs>
@@ -234,11 +257,10 @@ function buildOverlay(host){
         <g fill="rgba(243,241,232,.35)">${[0,1,2,3,4,5,6,7].map(tri).join('')}</g></svg>`);
       row.append(hatEl);
     }
-    const names = cfg.labels.split(',').map(s => s.trim());
-    for (let i = 0; i < cfg.buttons; i++){
-      const b = el('div','btn'); b.textContent = names[i] || String(i+1);
-      row.append(b); btnEls.push(b);
-    }
+    cfg.btns.forEach(e => {
+      const b = el('div','btn'); b.textContent = e.label || String(e.b + 1);
+      row.append(b); btnEls.push({b, i: e.b});
+    });
     side.append(row);
   }
   const wait = el('div','wait','Press any stick button');
@@ -349,11 +371,12 @@ function buildOverlay(host){
     draw(x, y);
     rx.textContent = Math.round(x*100); ry.textContent = Math.round(-y*100);
     sl.forEach(({s,lever,val,vert}) => {
-      const v = ax(p, s), t = (v + 1) / 2;
+      const v = sv(p, s);
+      const t = (s.src === 'buttons' && s.mode === 'throttle') ? Math.max(0, v) : (v + 1) / 2;
       if (vert) lever.style.top = ((1 - t)*100) + '%'; else lever.style.left = (t*100) + '%';
       val.textContent = s.mode === 'throttle' ? Math.round(t*100) : Math.round(v*100);
     });
-    btnEls.forEach((b,i) => b.classList.toggle('on', !!(p && p.buttons[i] && p.buttons[i].pressed)));
+    btnEls.forEach(({b,i}) => b.classList.toggle('on', !!(p && p.buttons[i] && p.buttons[i].pressed)));
     if (hatEl){
       const d = hatDir(p);
       hatEl.querySelectorAll('path').forEach((pt,i) => pt.setAttribute('fill', i === d ? '#f4d67c' : 'rgba(243,241,232,.35)'));
@@ -373,7 +396,7 @@ function buildSetup(){
   document.body.append(su);
 
   left.append(el('h1',null,'HOTAS input display'));
-  left.append(el('p',null,'Press any button on your stick so the browser can see it. Then click Detect next to each control below and move that control. You can also watch which raw axis lights up and pick it by hand. The preview on the right is what OBS will show. When it looks right, copy the URL into an OBS browser source.'));
+  left.append(el('p',null,'Press any button on your stick or gamepad so the browser can see it. Then click Detect next to each control below and move or press that control. You can also watch which raw axis or button lights up and pick it by hand. The preview on the right is what OBS will show. When it looks right, copy the URL into an OBS browser source.'));
 
   const sDev = el('section'); sDev.append(el('h2',null,'Device'));
   const devSel = el('select'); sDev.append(devSel);
@@ -388,7 +411,10 @@ function buildSetup(){
   const sMap = el('section'); sMap.append(el('h2',null,'Assignments'));
   const mapBox = el('div'); sMap.append(mapBox); left.append(sMap);
 
-  const sBtn = el('section'); sBtn.append(el('h2',null,'Switches and look'));
+  const sSw = el('section'); sSw.append(el('h2',null,'Switches'));
+  const swBox = el('div'); sSw.append(swBox); left.append(sSw);
+
+  const sBtn = el('section'); sBtn.append(el('h2',null,'Hat and look'));
   const btnBox = el('div'); sBtn.append(btnBox); left.append(sBtn);
 
   const sOut = el('section'); sOut.append(el('h2',null,'OBS URL'));
@@ -401,25 +427,53 @@ function buildSetup(){
 
   copy.onclick = () => { out.select(); navigator.clipboard?.writeText(out.value); copy.textContent='Copied'; setTimeout(()=>copy.textContent='Copy URL',1200); };
 
-  let axisCount = 10;
+  let axisCount = 10, btnCount = 17;
+  const btnOpts = (sel, withNone) => (withNone ? `<option value="-1"${sel<0?' selected':''}>None</option>` : '') +
+    Array.from({length:Math.max(btnCount, sel+1)},(_,i)=>`<option value="${i}"${i===sel?' selected':''}>Button ${i+1}</option>`).join('');
   const axisOpts = (sel, withNone) => (withNone ? `<option value="-1"${sel<0?' selected':''}>None</option>` : '') +
     Array.from({length:Math.max(axisCount, sel+1)},(_,i)=>`<option value="${i}"${i===sel?' selected':''}>Axis ${i}</option>`).join('');
+
+  function srcCell(td, m, isSlider){
+    td.innerHTML = '';
+    const w = el('div','src');
+    if (isSlider){
+      const s = el('select');
+      s.innerHTML = `<option value="axis"${m.src!=='buttons'?' selected':''}>Axis</option><option value="buttons"${m.src==='buttons'?' selected':''}>Two buttons</option>`;
+      s.onchange = () => { m.src = s.value; srcCell(td, m, true); changed(); };
+      w.append(s);
+    }
+    if (m.src === 'buttons'){
+      [['neg','Minus'],['pos','Plus']].forEach(([k,name]) => {
+        const pair = el('span','pair'); const lab = el('label', null, name + ' ');
+        const s = el('select'); s.innerHTML = btnOpts(m[k], true);
+        s.onchange = () => { m[k] = +s.value; changed(); };
+        const d = el('button','ghost','Detect');
+        d.onclick = () => startDetect(i => { m[k] = i; srcCell(td, m, isSlider); }, d, 'button');
+        lab.append(s); pair.append(lab, d); w.append(pair);
+      });
+    } else {
+      const s = el('select'); s.innerHTML = axisOpts(m.axis);
+      s.onchange = () => { m.axis = +s.value; changed(); };
+      const d = el('button','ghost','Detect');
+      d.onclick = () => startDetect(i => { m.axis = i; srcCell(td, m, isSlider); }, d, 'axis');
+      w.append(s, d);
+    }
+    td.append(w);
+  }
 
   function mapRow(tb, m, name, isSlider, idx){
     const tr = el('tr');
     tr.innerHTML = `<td>${name}</td>
       <td><input type="text" class="lb" value="${esc(m.label)}"></td>
       <td><input type="text" class="sb" value="${esc(m.sub)}"></td>
-      <td><select class="a">${axisOpts(m.axis)}</select></td>
-      <td><button class="ghost dt">Detect</button></td>
+      <td class="sc"></td>
       <td><label><input type="checkbox" class="i"${m.inv?' checked':''}> Invert</label></td>` +
       (isSlider ? `<td><select class="m"><option value="throttle"${m.mode==='throttle'?' selected':''}>0-100</option><option value="center"${m.mode==='center'?' selected':''}>Centered</option></select></td>
       <td><select class="d"><option value="v"${m.dir==='v'?' selected':''}>Vertical</option><option value="h"${m.dir==='h'?' selected':''}>Horizontal</option></select></td>
       <td><button class="ghost rm">Remove</button></td>` : '<td></td><td></td><td></td>');
     tr.querySelector('.lb').oninput = e => { m.label = e.target.value; changed(); };
     tr.querySelector('.sb').oninput = e => { m.sub = e.target.value; changed(); };
-    tr.querySelector('.a').onchange = e => { m.axis = +e.target.value; changed(); };
-    tr.querySelector('.dt').onclick = e => startDetect(m, e.target, 'axis');
+    srcCell(tr.querySelector('.sc'), m, isSlider);
     tr.querySelector('.i').onchange = e => { m.inv = e.target.checked; changed(); };
     if (isSlider){
       tr.querySelector('.m').onchange = e => { m.mode = e.target.value; changed(); };
@@ -432,34 +486,70 @@ function buildSetup(){
   function renderMap(){
     mapBox.innerHTML = '';
     const t = el('table','map'); const wrap = el('div','mapwrap');
-    t.innerHTML = '<tr><th>Control</th><th>Label</th><th>Placard line</th><th>Axis</th><th></th><th></th><th>Scale</th><th>Direction</th><th></th></tr>';
+    t.innerHTML = '<tr><th>Control</th><th>Label</th><th>Placard line</th><th>Input</th><th></th><th>Scale</th><th>Direction</th><th></th></tr>';
     mapRow(t, cfg.x, 'Gauge X', false);
     mapRow(t, cfg.y, 'Gauge Y', false);
     cfg.sliders.forEach((s,i) => mapRow(t, s, 'Slot ' + (i+1), true, i));
     wrap.append(t); mapBox.append(wrap);
     const add = el('button','ghost','Add slot');
-    add.onclick = () => { cfg.sliders.push({axis:3,inv:false,label:'Axis',sub:'',mode:'center',dir:'h'}); renderMap(); changed(); };
+    add.onclick = () => { cfg.sliders.push({src:'axis',axis:3,neg:-1,pos:-1,inv:false,label:'Axis',sub:'',mode:'center',dir:'h'}); renderMap(); changed(); };
     const r = el('div','row'); r.style.marginTop='10px'; r.append(add); mapBox.append(r);
     mapBox.append(el('p','note','The placard line is the small second line under each label. Leave it blank to hide it.'));
+    mapBox.append(el('p','note','Two buttons: the Plus button moves the lever up or right, and the Minus button moves it down or left. Plain buttons give -100, 0 or 100. Analog triggers move it partway. Use the Centered scale for this.'));
+  }
+
+  function renderSwitches(){
+    swBox.innerHTML = '';
+    const t = el('table','map'); const wrap = el('div','mapwrap');
+    t.innerHTML = '<tr><th>Button</th><th></th><th>Label</th><th>Order</th><th></th></tr>';
+    const n = cfg.btns.length;
+    cfg.btns.forEach((e, i) => {
+      const tr = el('tr');
+      tr.innerHTML = `<td><select class="b">${btnOpts(e.b)}</select></td>
+        <td><button class="ghost dt">Detect</button></td>
+        <td><input type="text" class="lbw" value="${esc(e.label)}" placeholder="${e.b + 1}"></td>
+        <td><button class="ghost up" aria-label="Move up"${i === 0 ? ' disabled' : ''}>▲</button> <button class="ghost dn" aria-label="Move down"${i === n - 1 ? ' disabled' : ''}>▼</button></td>
+        <td><button class="ghost rm">Remove</button></td>`;
+      tr.querySelector('.b').onchange = ev => { e.b = +ev.target.value; renderSwitches(); changed(); };
+      tr.querySelector('.dt').onclick = ev => startDetect(b => { e.b = b; renderSwitches(); }, ev.target, 'button');
+      tr.querySelector('.lbw').oninput = ev => { e.label = ev.target.value; changed(); };
+      const move = d => { const j = i + d; [cfg.btns[i], cfg.btns[j]] = [cfg.btns[j], cfg.btns[i]]; renderSwitches(); changed(); };
+      tr.querySelector('.up').onclick = () => move(-1);
+      tr.querySelector('.dn').onclick = () => move(1);
+      tr.querySelector('.rm').onclick = () => { cfg.btns.splice(i, 1); renderSwitches(); changed(); };
+      t.append(tr);
+    });
+    wrap.append(t); swBox.append(wrap);
+    const add = el('button','ghost','Add switch');
+    add.onclick = () => {
+      const used = new Set(cfg.btns.map(e => e.b));
+      let b = 0; while (used.has(b) && b < btnCount - 1) b++;
+      cfg.btns.push({b, label:''}); renderSwitches(); changed();
+    };
+    const all = el('button','ghost','Show all buttons');
+    all.onclick = () => {
+      const old = new Map(cfg.btns.map(e => [e.b, e.label]));
+      cfg.btns = Array.from({length: btnCount}, (_,b) => ({b, label: old.get(b) || ''}));
+      renderSwitches(); changed();
+    };
+    const r = el('div','row'); r.style.marginTop = '10px'; r.append(add, all); swBox.append(r);
+    swBox.append(el('p','note','Each row is one switch on the panel, in this order. Remove the ones you do not use. Leave a label blank to show the button number.'));
   }
 
   function renderBtn(){
     btnBox.innerHTML = '';
     const r1 = el('div','row');
-    r1.innerHTML = `<label>Hat axis <select class="h">${axisOpts(cfg.hat, true)}</select></label> <button class="ghost dh">Detect</button>
-      <label>Switches shown <input type="number" class="n" min="0" max="32" value="${cfg.buttons}" style="width:4.5em"></label>
+    const hatOpts = `<option value="-1"${cfg.hat===-1?' selected':''}>None</option><option value="-2"${cfg.hat===-2?' selected':''}>D-pad (buttons 13-16)</option>` +
+      axisOpts(cfg.hat);
+    r1.innerHTML = `<label>Hat <select class="h">${hatOpts}</select></label> <button class="ghost dh">Detect</button>
       <label>Panel <select class="bg"><option value="panel"${cfg.bg==='panel'?' selected':''}>Enamel plate</option><option value="clear"${cfg.bg==='clear'?' selected':''}>Instruments only</option></select></label>
       <label><input type="checkbox" class="tr"${cfg.trail?' checked':''}> Stick trail</label>
       <label>Preview size <input type="number" class="pw" min="200" max="1920" value="${cfg.w}" style="width:5em"> × <input type="number" class="ph" min="150" max="1080" value="${cfg.h}" style="width:5em"></label>`;
-    const r2 = el('div');
-    r2.innerHTML = `<label>Switch legends, comma separated, in button order<br><input type="text" class="wide lb" value="${esc(cfg.labels)}" placeholder="Fire, Flares, Zoom, ..."></label>`;
-    btnBox.append(r1, r2);
+    btnBox.append(r1);
     r1.querySelector('.h').onchange = e => { cfg.hat = +e.target.value; changed(); };
-    r1.querySelector('.dh').onclick = e => startDetect(null, e.target, 'hat');
-    r1.querySelector('.n').oninput = e => { cfg.buttons = Math.max(0, Math.min(32, +e.target.value||0)); changed(); };
+    r1.querySelector('.dh').onclick = e => startDetect(h => { cfg.hat = h; renderBtn(); }, e.target, 'hat');
     r1.querySelector('.bg').onchange = e => { cfg.bg = e.target.value; changed(); };
     r1.querySelector('.tr').onchange = e => { cfg.trail = e.target.checked; changed(); };
-    r2.querySelector('.lb').oninput = e => { cfg.labels = e.target.value; changed(); };
     r1.querySelector('.pw').oninput = e => { cfg.w = +e.target.value||460; changed(); };
     r1.querySelector('.ph').oninput = e => { cfg.h = +e.target.value||276; changed(); };
   }
@@ -481,6 +571,7 @@ function buildSetup(){
       devSel.value = padKey(cur.id);
       if (!cfg.pad){ cfg.pad = padKey(cur.id); }
       if (cur.axes.length !== axisCount){ axisCount = cur.axes.length; renderMap(); renderBtn(); }
+      if (cur.buttons.length !== btnCount){ btnCount = cur.buttons.length; renderMap(); renderSwitches(); }
       buildRaw(cur);
     }
     changed();
@@ -491,26 +582,32 @@ function buildSetup(){
      Chromium reports a centred DirectInput hat as a value above 1, so the hat
      is the axis that rests above 1.05 and drops into the -1..1 range when pressed. */
   let detecting = null;
-  function startDetect(target, btn, kind){
+  const bvals = p => p.buttons.map(b => b.value || (b.pressed ? 1 : 0));
+  function startDetect(apply, btn, kind){
     const p = currentPad();
-    if (!p){ btn.textContent = 'Press a stick button first'; setTimeout(() => btn.textContent = 'Detect', 2000); return; }
+    if (!p){ btn.textContent = 'Press a button on the controller first'; setTimeout(() => btn.textContent = 'Detect', 2000); return; }
     if (detecting) detecting.btn.textContent = 'Detect';
-    detecting = {target, btn, kind, base: p.axes.slice(), t: Date.now()};
-    btn.textContent = kind === 'hat' ? 'Press the hat now' : 'Move it now';
+    detecting = {apply, btn, kind, base: p.axes.slice(), bbase: bvals(p), t: Date.now()};
+    btn.textContent = kind === 'axis' ? 'Move it now' : kind === 'hat' ? 'Press the hat now' : 'Press it now';
   }
   function checkDetect(p){
     const d = detecting;
     if (Date.now() - d.t > 8000){ d.btn.textContent = 'Detect'; detecting = null; return; }
     let best = -1, bestD = 0;
+    if (d.kind === 'button'){
+      bvals(p).forEach((v,i) => { if (best < 0 && v > 0.5 && d.bbase[i] < 0.5) best = i; });
+      if (best < 0) return;
+      detecting = null; d.apply(best); changed(); return;
+    }
     p.axes.forEach((v,i) => {
       const b = d.base[i];
       if (d.kind === 'hat'){ if (best < 0 && b > 1.05 && Math.abs(v) <= 1.05) best = i; }
       else if (Math.abs(b) <= 1.05 && Math.abs(v) <= 1.05){ const dv = Math.abs(v - b); if (dv > bestD){ best = i; bestD = dv; } }
     });
-    if (best < 0 || (d.kind === 'axis' && bestD < 0.5)) return;
-    detecting = null;
-    if (d.kind === 'hat'){ cfg.hat = best; renderBtn(); } else { d.target.axis = best; renderMap(); }
-    changed();
+    // gamepads with the standard mapping have no hat axis; their D-pad is buttons 12-15
+    if (d.kind === 'hat' && best < 0 && bvals(p).slice(12, 16).some((v,k) => v > 0.5 && !(d.bbase[12+k] > 0.5))) best = -2;
+    if (best === -1 || (d.kind === 'axis' && bestD < 0.5)) return;
+    detecting = null; d.apply(best); changed();
   }
 
   let rawRows = [], rawB = [], rest = [];
@@ -526,7 +623,7 @@ function buildSetup(){
 
   window.addEventListener('gamepadconnected', refreshDevices);
   window.addEventListener('gamepaddisconnected', refreshDevices);
-  renderMap(); renderBtn(); refreshDevices();
+  renderMap(); renderSwitches(); renderBtn(); refreshDevices();
 
   return function updateRaw(p){
     if (!p) return;
