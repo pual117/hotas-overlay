@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<!--
+  HOTAS input display. Free and open source.
+  Copyright (c) 2026 pual117. MIT License: keep this notice in all copies.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HOTAS input display</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=PT+Sans+Narrow:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --enamel:#3f8f89;      /* Mi-8 / Mi-24 cockpit turquoise */
+  --enamel-hi:#58a8a1;
+  --enamel-lo:#2b6964;
+  --face:#101213;        /* instrument face */
+  --bezel:#26292b;
+  --paint:#f3f1e8;       /* white panel lettering */
+  --paint-dim:rgba(243,241,232,.55);
+  --limit:#d7372b;       /* red limit marks */
+  --lamp:#f4d67c;        /* lit switch lamp */
+  --font:'PT Sans Narrow','Arial Narrow','Roboto Condensed',sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:transparent;color:var(--paint);font-family:var(--font);overflow:hidden}
+body.setup{overflow:auto;background:#1b2224}
+
+/* ---------- panel plate ---------- */
+.ov{position:relative;width:100%;height:100%;display:flex;flex-direction:column;gap:10px;padding:18px 20px 20px;
+  border-radius:4px;background:var(--enamel);
+  box-shadow:inset 1px 1px 0 var(--enamel-hi),inset -1px -1px 0 var(--enamel-lo),inset 0 0 40px rgba(0,0,0,.18)}
+.ov.clear{background:transparent;box-shadow:none}
+.ov.clear .screw{display:none}
+.ov.clear .plac{text-shadow:0 1px 3px #000,0 0 2px #000}
+.screw{position:absolute;width:11px;height:11px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#b9bec0,#6d7477 60%,#454b4e);box-shadow:0 1px 1px rgba(0,0,0,.4)}
+.screw::after{content:'';position:absolute;left:1px;right:1px;top:4.5px;height:2px;background:#33393c;transform:rotate(var(--r))}
+.screw.tl{left:5px;top:5px}.screw.tr{right:5px;top:5px}.screw.bl{left:5px;bottom:5px}.screw.br{right:5px;bottom:5px}
+
+.plac{font-size:14px;font-weight:700;line-height:1.05;color:var(--paint);text-align:center;white-space:nowrap}
+.plac small{display:block;font-size:11px;font-weight:400;letter-spacing:.06em;color:var(--paint-dim)}
+
+.ov .main{flex:1;min-height:0;display:flex;gap:14px}
+.ov .side{display:flex;flex-direction:column;gap:10px}
+.ov.wide{flex-direction:row;gap:14px;padding:14px 18px}
+.ov.wide .main{flex:1 1 58%;min-width:0}
+.ov.wide .side{flex:1 1 42%;min-width:150px;justify-content:center}
+.ov.wide .hs{flex-direction:column;align-items:stretch;gap:12px}
+.ov.wide .hs .plac{width:auto}
+.ov.wide .gcell{gap:4px}
+.ov .gcell{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.ov .gbox{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
+.ov canvas{display:block}
+.reads{display:flex;gap:8px}
+.win{display:flex;align-items:baseline;gap:6px;background:var(--face);border-radius:2px;padding:2px 7px;
+  box-shadow:inset 0 1px 3px rgba(0,0,0,.8),0 0 0 1px var(--enamel-lo);font-variant-numeric:tabular-nums}
+.win span{font-size:11px;color:var(--paint-dim)}
+.win b{font-size:15px;font-weight:700;min-width:2.4em;text-align:right}
+
+/* quadrant slots */
+.vcol{display:flex;gap:10px}
+.vs{display:flex;flex-direction:column;align-items:center;gap:6px}
+.vs .body{flex:1;min-height:0;display:flex;gap:4px}
+.scale{position:relative;font-size:10px;color:var(--paint)}
+.vs .scale{width:16px}
+.tick{position:absolute;background:var(--paint)}
+.vs .tick{right:0;height:1px;width:5px}
+.vs .tick.maj{width:9px}
+.vs .num{position:absolute;right:11px;transform:translateY(-50%)}
+.slot{position:relative;background:var(--face);border-radius:5px;box-shadow:inset 0 2px 4px rgba(0,0,0,.9),0 0 0 1px var(--enamel-lo)}
+.vs .slot{width:12px}
+.lever{position:absolute;border-radius:2px;background:linear-gradient(#d9dcdb,#9ea3a3);box-shadow:0 2px 3px rgba(0,0,0,.6)}
+.lever::after{content:'';position:absolute;background:var(--limit)}
+.vs .lever{left:50%;width:30px;height:13px;transform:translate(-50%,-50%)}
+.vs .lever::after{left:3px;right:3px;top:6px;height:1px}
+.hs{display:flex;align-items:center;gap:10px}
+.hs .plac{width:4.8em;text-align:left}
+.hs .hrow{flex:1;display:flex;align-items:center;gap:10px}
+.hs .body{flex:1;display:flex;flex-direction:column;gap:3px}
+.hs .slot{height:12px}
+.hs .scale{height:9px}
+.hs .tick{top:0;width:1px;height:5px}
+.hs .tick.maj{height:9px}
+.hs .lever{top:50%;width:13px;height:26px;transform:translate(-50%,-50%)}
+.hs .lever::after{top:3px;bottom:3px;left:6px;width:1px}
+.idx{position:absolute;width:0;height:0}
+.hs .idx{left:50%;top:-7px;margin-left:-4px;border:4px solid transparent;border-top:5px solid var(--limit)}
+
+/* switches */
+.btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.btn{min-width:32px;height:26px;padding:0 6px;display:flex;align-items:center;justify-content:center;
+  font-size:12px;font-weight:700;color:var(--paint);border-radius:2px;
+  background:linear-gradient(#2c3032,#151819);box-shadow:0 0 0 1px #0a0b0c,inset 0 1px 0 rgba(255,255,255,.12),0 2px 2px rgba(0,0,0,.35)}
+.btn.on{background:var(--lamp);color:#2a2410;box-shadow:0 0 0 1px #0a0b0c,0 0 10px rgba(244,214,124,.75)}
+.hat{width:30px;height:30px;flex:none}
+.wait{position:absolute;right:20px;bottom:18px;font-size:12px;color:var(--paint-dim)}
+
+/* ---------- setup ---------- */
+.su{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;padding:24px;max-width:1240px;margin:0 auto}
+@media (max-width:900px){.su{grid-template-columns:1fr}}
+.su h1{font-size:30px;font-weight:700;margin:0 0 4px}
+.su p{margin:0 0 16px;color:#c5cfcd;max-width:70ch;line-height:1.4;font-size:17px}
+.su section{background:#253033;border-radius:4px;padding:16px;margin-bottom:16px}
+.su h2{font-size:20px;font-weight:700;margin:0 0 10px}
+.su label{font-size:16px}
+.su select,.su input[type=text],.su input[type=number]{font:inherit;font-size:16px;background:var(--face);color:var(--paint);border:1px solid #3e4b4e;border-radius:3px;padding:3px 6px}
+.su input[type=text]{width:8em}
+.su input.wide{width:100%}
+.su button{font:inherit;font-size:16px;font-weight:700;background:var(--enamel);color:var(--paint);border:0;border-radius:3px;padding:6px 14px;cursor:pointer}
+.su button.ghost{background:transparent;border:1px solid var(--enamel-hi);color:var(--enamel-hi)}
+.su :focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+.raw{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px 14px}
+.raw .r{display:flex;align-items:center;gap:8px;font-size:15px;font-variant-numeric:tabular-nums}
+.raw .bar{flex:1;height:10px;background:var(--face);border-radius:2px;position:relative;overflow:hidden}
+.raw .bar i{position:absolute;top:0;bottom:0;left:0;background:var(--enamel-hi)}
+.raw .r.moving{color:var(--lamp)}
+.raw .r.moving .bar i{background:var(--lamp)}
+table.map{border-collapse:collapse;width:100%}
+table.map td,table.map th{padding:5px 8px 5px 0;text-align:left;font-size:15px;font-weight:400}
+table.map th{color:#8fa3a0;font-weight:700}
+table.map input[type=text]{width:6em}
+table.map label,table.map td:first-child{white-space:nowrap}
+.mapwrap{overflow-x:auto}
+.rawbtns{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:10px}
+textarea{width:100%;height:90px;font:13px/1.3 Consolas,monospace;background:var(--face);color:var(--paint);border:1px solid #3e4b4e;border-radius:3px;padding:6px}
+.preview{position:sticky;top:24px}
+.note{font-size:15px;color:#8fa3a0}
+</style>
+</head>
+<body>
+<script>
+(() => {
+/* ---------- config ---------- */
+const DEFAULT = {
+  pad: '',
+  x: {axis:0, inv:false, label:'Roll',  sub:''},
+  y: {axis:1, inv:false, label:'Pitch', sub:''},
+  sliders: [
+    {axis:2, inv:true,  label:'Throttle', sub:'', mode:'throttle', dir:'v'},
+    {axis:5, inv:false, label:'Rudder',   sub:'', mode:'center',   dir:'h'}
+  ],
+  hat: 9,
+  buttons: 12,
+  labels: '',
+  bg: 'panel',
+  trail: true,
+  w: 460,
+  h: 276
+};
+
+const b64e = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const b64d = s => { s=s.replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='='; return JSON.parse(decodeURIComponent(escape(atob(s)))); };
+const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+
+const hp = new URLSearchParams(location.hash.slice(1));
+let cfg = structuredClone(DEFAULT);
+if (hp.get('cfg')) { try { cfg = Object.assign(cfg, b64d(hp.get('cfg'))); } catch(e){} }
+const SETUP = hp.has('setup') || !window.obsstudio;
+
+const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; };
+const placard = m => `${esc(m.label)}${m.sub ? `<small>${esc(m.sub)}</small>` : ''}`;
+
+/* ---------- gamepad ---------- */
+function pads(){ return Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean); }
+function padKey(id){ const m = id.match(/Vendor:\s*\w+\s*Product:\s*\w+/i); return m ? m[0] : id; }
+function currentPad(){
+  const ps = pads();
+  if (cfg.pad){ const m = ps.find(p => p.id.includes(cfg.pad)); if (m) return m; }
+  return ps.find(p => p.axes.length >= 3) || ps[0] || null;
+}
+const ax = (p, m) => { let v = (p && p.axes[m.axis]) || 0; v = Math.max(-1, Math.min(1, v)); return m.inv ? -v : v; };
+// Chromium on Windows reports a DirectInput hat as one axis: -1 = up, stepping 2/7 clockwise, >1 = centred
+function hatDir(p){
+  if (!p || cfg.hat < 0 || cfg.hat >= p.axes.length) return -1;
+  const v = p.axes[cfg.hat];
+  if (v > 1.05 || v < -1.05) return -1;
+  return ((Math.round((v + 1) / (2/7)) % 8) + 8) % 8;
+}
+
+/* ---------- overlay ---------- */
+function buildOverlay(host){
+  host.innerHTML = '';
+  const ov = el('div', 'ov' + (cfg.bg === 'clear' ? ' clear' : ''));
+  ['tl','tr','bl','br'].forEach((c,i) => { const s = el('div','screw '+c); s.style.setProperty('--r', [23,-61,104,-12][i]+'deg'); ov.append(s); });
+
+  const main = el('div','main');
+  const gcell = el('div','gcell');
+  gcell.append(el('div','plac', `${esc(cfg.x.label)} / ${esc(cfg.y.label)}${(cfg.x.sub||cfg.y.sub) ? `<small>${esc([cfg.x.sub,cfg.y.sub].filter(Boolean).join(' / '))}</small>` : ''}`));
+  const gbox = el('div','gbox'); const cv = el('canvas'); gbox.append(cv);
+  const reads = el('div','reads',
+    `<div class="win"><span>${esc(cfg.x.label)}</span><b class="rx">0</b></div><div class="win"><span>${esc(cfg.y.label)}</span><b class="ry">0</b></div>`);
+  gcell.append(gbox, reads);
+  const vcol = el('div','vcol');
+  main.append(gcell, vcol);
+  const side = el('div','side');
+  ov.append(main, side);
+
+  const sl = [];
+  cfg.sliders.forEach(s => {
+    const vert = s.dir !== 'h';
+    const w = el('div', vert ? 'vs' : 'hs');
+    const body = el('div','body');
+    const scale = el('div','scale');
+    for (let k = 0; k <= 10; k++){
+      const maj = k % 5 === 0, t = el('div','tick' + (maj ? ' maj' : ''));
+      if (vert) t.style.top = (100 - k*10) + '%'; else t.style.left = (k*10) + '%';
+      scale.append(t);
+      if (vert && maj){
+        const n = el('div','num', s.mode === 'throttle' ? String(k) : (k === 5 ? '0' : ''));
+        n.style.top = (100 - k*10) + '%'; scale.append(n);
+      }
+    }
+    const slot = el('div','slot'); const lever = el('div','lever'); slot.append(lever);
+    if (!vert && s.mode === 'center') slot.append(el('div','idx'));
+    const win = el('div','win','<b>0</b>'); const val = win.querySelector('b');
+    const lab = el('div','plac', placard(s));
+    if (vert){ body.append(scale, slot); w.append(lab, body, win); vcol.append(w); }
+    else { body.append(slot, scale); const hr = el('div','hrow'); hr.append(body, win); w.append(lab, hr); side.append(w); }
+    sl.push({s, lever, val, vert});
+  });
+
+  let btnEls = [], hatEl = null;
+  if (cfg.buttons > 0 || cfg.hat >= 0){
+    const row = el('div','btns');
+    if (cfg.hat >= 0){
+      const tri = r => `<path class="h${r}" d="M15 4 L19 9 L11 9 Z" transform="rotate(${r*45} 15 15)"/>`;
+      hatEl = el('div','hat', `<svg viewBox="0 0 30 30" width="30" height="30">
+        <defs><linearGradient id="hc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c3032"/><stop offset="1" stop-color="#151819"/></linearGradient></defs>
+        <rect x="1" y="1" width="28" height="28" rx="3" fill="url(#hc)" stroke="#0a0b0c"/>
+        <circle cx="15" cy="15" r="2.2" fill="rgba(243,241,232,.5)"/>
+        <g fill="rgba(243,241,232,.35)">${[0,1,2,3,4,5,6,7].map(tri).join('')}</g></svg>`);
+      row.append(hatEl);
+    }
+    const names = cfg.labels.split(',').map(s => s.trim());
+    for (let i = 0; i < cfg.buttons; i++){
+      const b = el('div','btn'); b.textContent = names[i] || String(i+1);
+      row.append(b); btnEls.push(b);
+    }
+    side.append(row);
+  }
+  const wait = el('div','wait','Press any stick button');
+  if (SETUP) ov.append(wait);
+  host.append(ov);
+  if (!side.children.length) side.remove();
+  const shape = () => ov.classList.toggle('wide', ov.clientWidth > ov.clientHeight * 1.25);
+  new ResizeObserver(shape).observe(ov); shape();
+
+  /* gauge */
+  const ctx = cv.getContext('2d');
+  let size = 100;
+  const fit = () => {
+    const r = gbox.getBoundingClientRect();
+    size = Math.max(60, Math.floor(Math.min(r.width, r.height)));
+    const d = window.devicePixelRatio || 1;
+    cv.width = cv.height = size * d; cv.style.width = cv.style.height = size + 'px';
+    ctx.setTransform(d,0,0,d,0,0);
+  };
+  new ResizeObserver(fit).observe(gbox); fit();
+
+  const PAINT = '#f3f1e8', LIMIT = '#d7372b';
+  const screwAngles = [0.4, -1.1, 2.0, 0.9];
+  const trail = [];
+
+  function drawScrew(x, y, r, a){
+    const g = ctx.createRadialGradient(x - r*.3, y - r*.3, r*.1, x, y, r);
+    g.addColorStop(0,'#c3c8ca'); g.addColorStop(.6,'#6d7477'); g.addColorStop(1,'#3f4548');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#2d3336'; ctx.lineWidth = Math.max(1.2, r*.3);
+    ctx.beginPath(); ctx.moveTo(x - Math.cos(a)*r*.8, y - Math.sin(a)*r*.8); ctx.lineTo(x + Math.cos(a)*r*.8, y + Math.sin(a)*r*.8); ctx.stroke();
+  }
+
+  function draw(x, y){
+    const s = size, h = s/2;
+    const R = h * 0.80;           // face radius
+    const T = R * 0.70;           // stick travel half-width
+    ctx.clearRect(0,0,s,s);
+
+    // bezel
+    const bg = ctx.createLinearGradient(0,0,s,s);
+    bg.addColorStop(0,'#3d4245'); bg.addColorStop(.5,'#232628'); bg.addColorStop(1,'#141617');
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(h,h,h-1,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1; ctx.stroke();
+    [Math.PI*1.25, Math.PI*1.75, Math.PI*.25, Math.PI*.75].forEach((a,i) =>
+      drawScrew(h + Math.cos(a)*h*0.905, h + Math.sin(a)*h*0.905, Math.max(3, s*0.025), screwAngles[i]));
+
+    // face
+    ctx.fillStyle = '#101213'; ctx.beginPath(); ctx.arc(h,h,R,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.stroke();
+
+    // perimeter scale
+    ctx.strokeStyle = PAINT;
+    for (let d = 0; d < 360; d += 10){
+      const a = d * Math.PI/180, maj = d % 30 === 0, l = maj ? R*.1 : R*.05;
+      ctx.lineWidth = maj ? 2 : 1;
+      ctx.beginPath(); ctx.moveTo(h + Math.cos(a)*(R-2), h + Math.sin(a)*(R-2));
+      ctx.lineTo(h + Math.cos(a)*(R-2-l), h + Math.sin(a)*(R-2-l)); ctx.stroke();
+    }
+
+    // graticule
+    ctx.strokeStyle = 'rgba(243,241,232,.22)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(h, h-R*.82); ctx.lineTo(h, h+R*.82); ctx.moveTo(h-R*.82, h); ctx.lineTo(h+R*.82, h); ctx.stroke();
+    ctx.setLineDash([3,4]); ctx.strokeRect(h-T, h-T, T*2, T*2);
+    ctx.strokeRect(h-T/2, h-T/2, T, T); ctx.setLineDash([]);
+
+    // red travel-limit brackets
+    ctx.strokeStyle = LIMIT; ctx.lineWidth = 2; const b = T*0.22;
+    [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([sx,sy]) => {
+      const cx = h + sx*T, cy = h + sy*T;
+      ctx.beginPath(); ctx.moveTo(cx - sx*b, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy - sy*b); ctx.stroke();
+    });
+
+    // fixed index (miniature aircraft)
+    ctx.strokeStyle = 'rgba(243,241,232,.6)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(h - R*.2, h); ctx.lineTo(h - R*.06, h); ctx.moveTo(h + R*.06, h); ctx.lineTo(h + R*.2, h);
+    ctx.moveTo(h, h - R*.06); ctx.lineTo(h, h - R*.12); ctx.stroke();
+
+    // stick position
+    const px = h + x*T, py = h + y*T;
+    if (cfg.trail){
+      trail.push([px,py]); if (trail.length > 16) trail.shift();
+      ctx.lineWidth = 2;
+      for (let i = 1; i < trail.length; i++){
+        ctx.strokeStyle = `rgba(243,241,232,${(i/trail.length)*.35})`;
+        ctx.beginPath(); ctx.moveTo(...trail[i-1]); ctx.lineTo(...trail[i]); ctx.stroke();
+      }
+    }
+    const pr = Math.max(5, s*0.045);
+    ctx.strokeStyle = PAINT; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px,py,pr,0,Math.PI*2);
+    ctx.moveTo(px - pr*2, py); ctx.lineTo(px - pr, py); ctx.moveTo(px + pr, py); ctx.lineTo(px + pr*2, py);
+    ctx.moveTo(px, py - pr*2); ctx.lineTo(px, py - pr); ctx.moveTo(px, py + pr); ctx.lineTo(px, py + pr*2);
+    ctx.stroke();
+    ctx.fillStyle = LIMIT; ctx.beginPath(); ctx.arc(px,py,1.8,0,Math.PI*2); ctx.fill();
+
+    // glass
+    ctx.save(); ctx.beginPath(); ctx.arc(h,h,R,0,Math.PI*2); ctx.clip();
+    const gl = ctx.createRadialGradient(h-R*.55, h-R*.6, 0, h-R*.55, h-R*.6, R*1.1);
+    gl.addColorStop(0,'rgba(255,255,255,.09)'); gl.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle = gl; ctx.fillRect(0,0,s,s); ctx.restore();
+  }
+
+  const rx = reads.querySelector('.rx'), ry = reads.querySelector('.ry');
+  return function update(p){
+    wait.style.display = p ? 'none' : '';
+    const x = ax(p, cfg.x), y = ax(p, cfg.y);
+    draw(x, y);
+    rx.textContent = Math.round(x*100); ry.textContent = Math.round(-y*100);
+    sl.forEach(({s,lever,val,vert}) => {
+      const v = ax(p, s), t = (v + 1) / 2;
+      if (vert) lever.style.top = ((1 - t)*100) + '%'; else lever.style.left = (t*100) + '%';
+      val.textContent = s.mode === 'throttle' ? Math.round(t*100) : Math.round(v*100);
+    });
+    btnEls.forEach((b,i) => b.classList.toggle('on', !!(p && p.buttons[i] && p.buttons[i].pressed)));
+    if (hatEl){
+      const d = hatDir(p);
+      hatEl.querySelectorAll('path').forEach((pt,i) => pt.setAttribute('fill', i === d ? '#f4d67c' : 'rgba(243,241,232,.35)'));
+    }
+  };
+}
+
+/* ---------- setup UI ---------- */
+function buildSetup(){
+  document.body.className = 'setup';
+  const su = el('div','su');
+  const left = el('div');
+  const prevWrap = el('div');
+  const prev = el('div','preview');
+  prevWrap.append(prev);
+  su.append(left, prevWrap);
+  document.body.append(su);
+
+  left.append(el('h1',null,'HOTAS input display'));
+  left.append(el('p',null,'Press any button on your stick so the browser can see it. Then click Detect next to each control below and move that control. You can also watch which raw axis lights up and pick it by hand. The preview on the right is what OBS will show. When it looks right, copy the URL into an OBS browser source.'));
+
+  const sDev = el('section'); sDev.append(el('h2',null,'Device'));
+  const devSel = el('select'); sDev.append(devSel);
+  const devNote = el('div','note','No controller seen yet. Press any button on the stick.');
+  sDev.append(el('p','note','Use Chrome or Edge for setup. OBS uses Chromium, and Firefox can number the axes differently.'));
+  sDev.append(devNote); left.append(sDev);
+
+  const sRaw = el('section'); sRaw.append(el('h2',null,'Raw axes'));
+  const rawBox = el('div','raw'); sRaw.append(rawBox);
+  const rawBtns = el('div','rawbtns'); sRaw.append(rawBtns); left.append(sRaw);
+
+  const sMap = el('section'); sMap.append(el('h2',null,'Assignments'));
+  const mapBox = el('div'); sMap.append(mapBox); left.append(sMap);
+
+  const sBtn = el('section'); sBtn.append(el('h2',null,'Switches and look'));
+  const btnBox = el('div'); sBtn.append(btnBox); left.append(sBtn);
+
+  const sOut = el('section'); sOut.append(el('h2',null,'OBS URL'));
+  const out = el('textarea'); out.readOnly = true;
+  const copy = el('button',null,'Copy URL');
+  sOut.append(out, el('div','row'), copy);
+  sOut.append(el('p','note','Paste into an OBS browser source with “Local file” unchecked.'));
+  left.append(sOut);
+  left.append(el('p','note','This overlay is free and open source (MIT license): <a href="https://github.com/pual117/hotas-overlay" style="color:var(--enamel-hi)">github.com/pual117/hotas-overlay</a>. If you paid for it, you were charged for something free.'));
+
+  copy.onclick = () => { out.select(); navigator.clipboard?.writeText(out.value); copy.textContent='Copied'; setTimeout(()=>copy.textContent='Copy URL',1200); };
+
+  let axisCount = 10;
+  const axisOpts = (sel, withNone) => (withNone ? `<option value="-1"${sel<0?' selected':''}>None</option>` : '') +
+    Array.from({length:Math.max(axisCount, sel+1)},(_,i)=>`<option value="${i}"${i===sel?' selected':''}>Axis ${i}</option>`).join('');
+
+  function mapRow(tb, m, name, isSlider, idx){
+    const tr = el('tr');
+    tr.innerHTML = `<td>${name}</td>
+      <td><input type="text" class="lb" value="${esc(m.label)}"></td>
+      <td><input type="text" class="sb" value="${esc(m.sub)}"></td>
+      <td><select class="a">${axisOpts(m.axis)}</select></td>
+      <td><button class="ghost dt">Detect</button></td>
+      <td><label><input type="checkbox" class="i"${m.inv?' checked':''}> Invert</label></td>` +
+      (isSlider ? `<td><select class="m"><option value="throttle"${m.mode==='throttle'?' selected':''}>0-100</option><option value="center"${m.mode==='center'?' selected':''}>Centered</option></select></td>
+      <td><select class="d"><option value="v"${m.dir==='v'?' selected':''}>Vertical</option><option value="h"${m.dir==='h'?' selected':''}>Horizontal</option></select></td>
+      <td><button class="ghost rm">Remove</button></td>` : '<td></td><td></td><td></td>');
+    tr.querySelector('.lb').oninput = e => { m.label = e.target.value; changed(); };
+    tr.querySelector('.sb').oninput = e => { m.sub = e.target.value; changed(); };
+    tr.querySelector('.a').onchange = e => { m.axis = +e.target.value; changed(); };
+    tr.querySelector('.dt').onclick = e => startDetect(m, e.target, 'axis');
+    tr.querySelector('.i').onchange = e => { m.inv = e.target.checked; changed(); };
+    if (isSlider){
+      tr.querySelector('.m').onchange = e => { m.mode = e.target.value; changed(); };
+      tr.querySelector('.d').onchange = e => { m.dir = e.target.value; changed(); };
+      tr.querySelector('.rm').onclick = () => { cfg.sliders.splice(idx,1); renderMap(); changed(); };
+    }
+    tb.append(tr);
+  }
+
+  function renderMap(){
+    mapBox.innerHTML = '';
+    const t = el('table','map'); const wrap = el('div','mapwrap');
+    t.innerHTML = '<tr><th>Control</th><th>Label</th><th>Placard line</th><th>Axis</th><th></th><th></th><th>Scale</th><th>Direction</th><th></th></tr>';
+    mapRow(t, cfg.x, 'Gauge X', false);
+    mapRow(t, cfg.y, 'Gauge Y', false);
+    cfg.sliders.forEach((s,i) => mapRow(t, s, 'Slot ' + (i+1), true, i));
+    wrap.append(t); mapBox.append(wrap);
+    const add = el('button','ghost','Add slot');
+    add.onclick = () => { cfg.sliders.push({axis:3,inv:false,label:'Axis',sub:'',mode:'center',dir:'h'}); renderMap(); changed(); };
+    const r = el('div','row'); r.style.marginTop='10px'; r.append(add); mapBox.append(r);
+    mapBox.append(el('p','note','The placard line is the small second line under each label. Leave it blank to hide it.'));
+  }
+
+  function renderBtn(){
+    btnBox.innerHTML = '';
+    const r1 = el('div','row');
+    r1.innerHTML = `<label>Hat axis <select class="h">${axisOpts(cfg.hat, true)}</select></label> <button class="ghost dh">Detect</button>
+      <label>Switches shown <input type="number" class="n" min="0" max="32" value="${cfg.buttons}" style="width:4.5em"></label>
+      <label>Panel <select class="bg"><option value="panel"${cfg.bg==='panel'?' selected':''}>Enamel plate</option><option value="clear"${cfg.bg==='clear'?' selected':''}>Instruments only</option></select></label>
+      <label><input type="checkbox" class="tr"${cfg.trail?' checked':''}> Stick trail</label>
+      <label>Preview size <input type="number" class="pw" min="200" max="1920" value="${cfg.w}" style="width:5em"> × <input type="number" class="ph" min="150" max="1080" value="${cfg.h}" style="width:5em"></label>`;
+    const r2 = el('div');
+    r2.innerHTML = `<label>Switch legends, comma separated, in button order<br><input type="text" class="wide lb" value="${esc(cfg.labels)}" placeholder="Fire, Flares, Zoom, ..."></label>`;
+    btnBox.append(r1, r2);
+    r1.querySelector('.h').onchange = e => { cfg.hat = +e.target.value; changed(); };
+    r1.querySelector('.dh').onclick = e => startDetect(null, e.target, 'hat');
+    r1.querySelector('.n').oninput = e => { cfg.buttons = Math.max(0, Math.min(32, +e.target.value||0)); changed(); };
+    r1.querySelector('.bg').onchange = e => { cfg.bg = e.target.value; changed(); };
+    r1.querySelector('.tr').onchange = e => { cfg.trail = e.target.checked; changed(); };
+    r2.querySelector('.lb').oninput = e => { cfg.labels = e.target.value; changed(); };
+    r1.querySelector('.pw').oninput = e => { cfg.w = +e.target.value||460; changed(); };
+    r1.querySelector('.ph').oninput = e => { cfg.h = +e.target.value||276; changed(); };
+  }
+
+  function changed(){
+    prev.style.width = cfg.w + 'px'; prev.style.height = cfg.h + 'px';
+    updateOverlay = buildOverlay(prev);
+    const base = location.href.split('#')[0];
+    out.value = base + '#cfg=' + b64e(cfg);
+    history.replaceState(null,'','#setup&cfg=' + b64e(cfg));
+  }
+
+  function refreshDevices(){
+    const ps = pads();
+    devNote.style.display = ps.length ? 'none' : '';
+    devSel.innerHTML = ps.map(p => `<option value="${esc(padKey(p.id))}">${esc(p.id)}: ${p.axes.length} axes, ${p.buttons.length} buttons</option>`).join('');
+    const cur = currentPad();
+    if (cur){
+      devSel.value = padKey(cur.id);
+      if (!cfg.pad){ cfg.pad = padKey(cur.id); }
+      if (cur.axes.length !== axisCount){ axisCount = cur.axes.length; renderMap(); renderBtn(); }
+      buildRaw(cur);
+    }
+    changed();
+  }
+  devSel.onchange = () => { cfg.pad = devSel.value; refreshDevices(); };
+
+  /* Detect: snapshot all axes, then pick the one the user moves.
+     Chromium reports a centred DirectInput hat as a value above 1, so the hat
+     is the axis that rests above 1.05 and drops into the -1..1 range when pressed. */
+  let detecting = null;
+  function startDetect(target, btn, kind){
+    const p = currentPad();
+    if (!p){ btn.textContent = 'Press a stick button first'; setTimeout(() => btn.textContent = 'Detect', 2000); return; }
+    if (detecting) detecting.btn.textContent = 'Detect';
+    detecting = {target, btn, kind, base: p.axes.slice(), t: Date.now()};
+    btn.textContent = kind === 'hat' ? 'Press the hat now' : 'Move it now';
+  }
+  function checkDetect(p){
+    const d = detecting;
+    if (Date.now() - d.t > 8000){ d.btn.textContent = 'Detect'; detecting = null; return; }
+    let best = -1, bestD = 0;
+    p.axes.forEach((v,i) => {
+      const b = d.base[i];
+      if (d.kind === 'hat'){ if (best < 0 && b > 1.05 && Math.abs(v) <= 1.05) best = i; }
+      else if (Math.abs(b) <= 1.05 && Math.abs(v) <= 1.05){ const dv = Math.abs(v - b); if (dv > bestD){ best = i; bestD = dv; } }
+    });
+    if (best < 0 || (d.kind === 'axis' && bestD < 0.5)) return;
+    detecting = null;
+    if (d.kind === 'hat'){ cfg.hat = best; renderBtn(); } else { d.target.axis = best; renderMap(); }
+    changed();
+  }
+
+  let rawRows = [], rawB = [], rest = [];
+  function buildRaw(p){
+    rawBox.innerHTML=''; rawBtns.innerHTML=''; rawRows=[]; rawB=[];
+    rest = p.axes.slice();
+    p.axes.forEach((_,i) => {
+      const r = el('div','r'); const bar = el('div','bar'); const f = el('i'); bar.append(f);
+      const v = el('span'); r.append(el('span',null,'Axis '+i), bar, v); rawBox.append(r); rawRows.push({r,f,v});
+    });
+    p.buttons.forEach((_,i) => { const b = el('div','btn', String(i+1)); rawBtns.append(b); rawB.push(b); });
+  }
+
+  window.addEventListener('gamepadconnected', refreshDevices);
+  window.addEventListener('gamepaddisconnected', refreshDevices);
+  renderMap(); renderBtn(); refreshDevices();
+
+  return function updateRaw(p){
+    if (!p) return;
+    if (p.axes.length !== rawRows.length) { refreshDevices(); return; }
+    p.axes.forEach((v,i) => {
+      const {r,f,v:t} = rawRows[i];
+      const c = Math.max(-1, Math.min(1, v));
+      f.style.width = ((c+1)*50) + '%';
+      t.textContent = v.toFixed(2);
+      r.classList.toggle('moving', Math.abs(v - rest[i]) > 0.15);
+    });
+    p.buttons.forEach((b,i) => rawB[i] && rawB[i].classList.toggle('on', b.pressed));
+    if (detecting) checkDetect(p);
+  };
+}
+
+/* ---------- boot ---------- */
+let updateOverlay, updateRaw = null;
+if (SETUP){ updateRaw = buildSetup(); }
+else { const host = el('div'); host.style.cssText='width:100%;height:100%'; document.body.append(host); updateOverlay = buildOverlay(host); }
+
+function loop(){
+  const p = currentPad();
+  updateOverlay && updateOverlay(p);
+  updateRaw && updateRaw(p);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
