@@ -123,7 +123,9 @@ table.map th{color:#8fa3a0;font-weight:700}
 table.map input[type=text]{width:6em}
 table.map label,table.map td:first-child{white-space:nowrap}
 .mapwrap{overflow-x:auto}
-.rawbtns{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.rawbtns{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0 4px}
+.rawh{font-size:17px;font-weight:700;margin:14px 0 6px;color:var(--enamel-hi)}
+.rawh:first-child{margin-top:0}
 .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:10px}
 textarea{width:100%;height:90px;font:13px/1.3 Consolas,monospace;background:var(--face);color:var(--paint);border:1px solid #3e4b4e;border-radius:3px;padding:6px}
 .preview{position:sticky;top:24px}
@@ -171,6 +173,9 @@ if (hp.get('cfg')) { try {
   cfg = Object.assign(cfg, u);
 } catch(e){} }
 cfg.sliders.forEach(m => { m.src = m.src || 'axis'; if (m.neg == null) m.neg = -1; if (m.pos == null) m.pos = -1; });
+// dev: which controller a control reads from ('' = the main device). Older URLs have none, so they keep using the main device.
+[cfg.x, cfg.y, ...cfg.sliders, ...cfg.btns].forEach(m => { m.dev = m.dev || ''; });
+cfg.hatDev = cfg.hatDev || '';
 const SETUP = hp.has('setup') || !window.obsstudio;
 
 const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; };
@@ -184,6 +189,10 @@ function currentPad(){
   if (cfg.pad){ const m = ps.find(p => p.id.includes(cfg.pad)); if (m) return m; }
   return ps.find(p => p.axes.length >= 3) || ps[0] || null;
 }
+const shortName = id => id.replace(/\s*\(.*$/, '').trim() || id;
+// One snapshot of all controllers per frame, so every control reads the same moment
+let FRAME = [], CUR = null;
+function padFor(dev){ if (!dev || dev === cfg.pad) return CUR; return FRAME.find(q => padKey(q.id) === dev) || null; }
 const ax = (p, m) => { let v = (p && p.axes[m.axis]) || 0; v = Math.max(-1, Math.min(1, v)); return m.inv ? -v : v; };
 const bval = (p, i) => { const b = p && i >= 0 && p.buttons[i]; return b ? (b.value || (b.pressed ? 1 : 0)) : 0; };
 // A slot reads either one axis or a button pair (plus minus minus); analog triggers give partial values
@@ -259,7 +268,7 @@ function buildOverlay(host){
     }
     cfg.btns.forEach(e => {
       const b = el('div','btn'); b.textContent = e.label || String(e.b + 1);
-      row.append(b); btnEls.push({b, i: e.b});
+      row.append(b); btnEls.push({b, i: e.b, dev: e.dev});
     });
     side.append(row);
   }
@@ -365,20 +374,20 @@ function buildOverlay(host){
   }
 
   const rx = reads.querySelector('.rx'), ry = reads.querySelector('.ry');
-  return function update(p){
-    wait.style.display = p ? 'none' : '';
-    const x = ax(p, cfg.x), y = ax(p, cfg.y);
+  return function update(){
+    wait.style.display = FRAME.length ? 'none' : '';
+    const x = ax(padFor(cfg.x.dev), cfg.x), y = ax(padFor(cfg.y.dev), cfg.y);
     draw(x, y);
     rx.textContent = Math.round(x*100); ry.textContent = Math.round(-y*100);
     sl.forEach(({s,lever,val,vert}) => {
-      const v = sv(p, s);
+      const v = sv(padFor(s.dev), s);
       const t = (s.src === 'buttons' && s.mode === 'throttle') ? Math.max(0, v) : (v + 1) / 2;
       if (vert) lever.style.top = ((1 - t)*100) + '%'; else lever.style.left = (t*100) + '%';
       val.textContent = s.mode === 'throttle' ? Math.round(t*100) : Math.round(v*100);
     });
-    btnEls.forEach(({b,i}) => b.classList.toggle('on', !!(p && p.buttons[i] && p.buttons[i].pressed)));
+    btnEls.forEach(({b,i,dev}) => { const q = padFor(dev); b.classList.toggle('on', !!(q && q.buttons[i] && q.buttons[i].pressed)); });
     if (hatEl){
-      const d = hatDir(p);
+      const d = hatDir(padFor(cfg.hatDev));
       hatEl.querySelectorAll('path').forEach((pt,i) => pt.setAttribute('fill', i === d ? '#f4d67c' : 'rgba(243,241,232,.35)'));
     }
   };
@@ -396,17 +405,17 @@ function buildSetup(){
   document.body.append(su);
 
   left.append(el('h1',null,'HOTAS input display'));
-  left.append(el('p',null,'Press any button on your stick or gamepad so the browser can see it. Then click Detect next to each control below and move or press that control. You can also watch which raw axis or button lights up and pick it by hand. The preview on the right is what OBS will show. When it looks right, copy the URL into an OBS browser source.'));
+  left.append(el('p',null,'Press a button on each of your controllers so the browser can see them. Pedals have no buttons, so push them all the way. Then click Detect next to each control below and move or press that control. You can also watch which raw axis or button lights up and pick it by hand. The preview on the right is what OBS will show. When it looks right, copy the URL into an OBS browser source.'));
 
-  const sDev = el('section'); sDev.append(el('h2',null,'Device'));
+  const sDev = el('section'); sDev.append(el('h2',null,'Main device'));
   const devSel = el('select'); sDev.append(devSel);
-  const devNote = el('div','note','No controller seen yet. Press any button on the stick.');
+  sDev.append(el('p','note','Controls read from the main device unless you pick another one. Detect finds the right device for you, so one browser source can show a stick, a throttle and pedals together.'));
+  const devNote = el('div','note','No controller seen yet. Press a button on each controller.');
   sDev.append(el('p','note','Use Chrome or Edge for setup. OBS uses Chromium, and Firefox can number the axes differently.'));
   sDev.append(devNote); left.append(sDev);
 
-  const sRaw = el('section'); sRaw.append(el('h2',null,'Raw axes'));
-  const rawBox = el('div','raw'); sRaw.append(rawBox);
-  const rawBtns = el('div','rawbtns'); sRaw.append(rawBtns); left.append(sRaw);
+  const sRaw = el('section'); sRaw.append(el('h2',null,'Raw inputs'));
+  const rawBox = el('div'); sRaw.append(rawBox); left.append(sRaw);
 
   const sMap = el('section'); sMap.append(el('h2',null,'Assignments'));
   const mapBox = el('div'); sMap.append(mapBox); left.append(sMap);
@@ -427,7 +436,23 @@ function buildSetup(){
 
   copy.onclick = () => { out.select(); navigator.clipboard?.writeText(out.value); copy.textContent='Copied'; setTimeout(()=>copy.textContent='Copy URL',1200); };
 
-  let axisCount = 10, btnCount = 17;
+  let axisCount = 10, btnCount = 17, padSig = '';
+  const multi = () => pads().length > 1;
+  const devOpts = sel => {
+    const ps = pads(), keys = ps.map(q => padKey(q.id));
+    const isMain = !sel || sel === cfg.pad;
+    let h = `<option value=""${isMain ? ' selected' : ''}>Main device</option>`;
+    ps.forEach((q,i) => { if (keys[i] !== cfg.pad) h += `<option value="${esc(keys[i])}"${sel === keys[i] ? ' selected' : ''}>${esc(shortName(q.id))}</option>`; });
+    if (!isMain && !keys.includes(sel)) h += `<option value="${esc(sel)}" selected>${esc(sel)} (not connected)</option>`;
+    return h;
+  };
+  const devSelect = (m, key) => {
+    const s = el('select','dv'); s.innerHTML = devOpts(m[key]);
+    s.onchange = () => { m[key] = s.value; changed(); };
+    return s;
+  };
+  const showDev = sel => multi() || !!(sel && sel !== cfg.pad);
+  const devOf = k => (k === cfg.pad ? '' : k);
   const btnOpts = (sel, withNone) => (withNone ? `<option value="-1"${sel<0?' selected':''}>None</option>` : '') +
     Array.from({length:Math.max(btnCount, sel+1)},(_,i)=>`<option value="${i}"${i===sel?' selected':''}>Button ${i+1}</option>`).join('');
   const axisOpts = (sel, withNone) => (withNone ? `<option value="-1"${sel<0?' selected':''}>None</option>` : '') +
@@ -436,6 +461,7 @@ function buildSetup(){
   function srcCell(td, m, isSlider){
     td.innerHTML = '';
     const w = el('div','src');
+    if (showDev(m.dev)) w.append(devSelect(m, 'dev'));
     if (isSlider){
       const s = el('select');
       s.innerHTML = `<option value="axis"${m.src!=='buttons'?' selected':''}>Axis</option><option value="buttons"${m.src==='buttons'?' selected':''}>Two buttons</option>`;
@@ -448,14 +474,14 @@ function buildSetup(){
         const s = el('select'); s.innerHTML = btnOpts(m[k], true);
         s.onchange = () => { m[k] = +s.value; changed(); };
         const d = el('button','ghost','Detect');
-        d.onclick = () => startDetect(i => { m[k] = i; srcCell(td, m, isSlider); }, d, 'button');
+        d.onclick = () => startDetect((i, dk) => { m[k] = i; m.dev = devOf(dk); srcCell(td, m, isSlider); }, d, 'button');
         lab.append(s); pair.append(lab, d); w.append(pair);
       });
     } else {
       const s = el('select'); s.innerHTML = axisOpts(m.axis);
       s.onchange = () => { m.axis = +s.value; changed(); };
       const d = el('button','ghost','Detect');
-      d.onclick = () => startDetect(i => { m.axis = i; srcCell(td, m, isSlider); }, d, 'axis');
+      d.onclick = () => startDetect((i, dk) => { m.axis = i; m.dev = devOf(dk); srcCell(td, m, isSlider); }, d, 'axis');
       w.append(s, d);
     }
     td.append(w);
@@ -501,17 +527,19 @@ function buildSetup(){
   function renderSwitches(){
     swBox.innerHTML = '';
     const t = el('table','map'); const wrap = el('div','mapwrap');
-    t.innerHTML = '<tr><th>Button</th><th></th><th>Label</th><th>Order</th><th></th></tr>';
+    const md = cfg.btns.some(e => showDev(e.dev)) || multi();
+    t.innerHTML = `<tr>${md ? '<th>Device</th>' : ''}<th>Button</th><th></th><th>Label</th><th>Order</th><th></th></tr>`;
     const n = cfg.btns.length;
     cfg.btns.forEach((e, i) => {
       const tr = el('tr');
-      tr.innerHTML = `<td><select class="b">${btnOpts(e.b)}</select></td>
+      tr.innerHTML = `${md ? '<td class="dvc"></td>' : ''}<td><select class="b">${btnOpts(e.b)}</select></td>
         <td><button class="ghost dt">Detect</button></td>
         <td><input type="text" class="lbw" value="${esc(e.label)}" placeholder="${e.b + 1}"></td>
         <td><button class="ghost up" aria-label="Move up"${i === 0 ? ' disabled' : ''}>▲</button> <button class="ghost dn" aria-label="Move down"${i === n - 1 ? ' disabled' : ''}>▼</button></td>
         <td><button class="ghost rm">Remove</button></td>`;
       tr.querySelector('.b').onchange = ev => { e.b = +ev.target.value; renderSwitches(); changed(); };
-      tr.querySelector('.dt').onclick = ev => startDetect(b => { e.b = b; renderSwitches(); }, ev.target, 'button');
+      if (md) tr.querySelector('.dvc').append(devSelect(e, 'dev'));
+      tr.querySelector('.dt').onclick = ev => startDetect((b, dk) => { e.b = b; e.dev = devOf(dk); renderSwitches(); }, ev.target, 'button');
       tr.querySelector('.lbw').oninput = ev => { e.label = ev.target.value; changed(); };
       const move = d => { const j = i + d; [cfg.btns[i], cfg.btns[j]] = [cfg.btns[j], cfg.btns[i]]; renderSwitches(); changed(); };
       tr.querySelector('.up').onclick = () => move(-1);
@@ -524,12 +552,15 @@ function buildSetup(){
     add.onclick = () => {
       const used = new Set(cfg.btns.map(e => e.b));
       let b = 0; while (used.has(b) && b < btnCount - 1) b++;
-      cfg.btns.push({b, label:''}); renderSwitches(); changed();
+      cfg.btns.push({b, label:'', dev:''}); renderSwitches(); changed();
     };
     const all = el('button','ghost','Show all buttons');
     all.onclick = () => {
-      const old = new Map(cfg.btns.map(e => [e.b, e.label]));
-      cfg.btns = Array.from({length: btnCount}, (_,b) => ({b, label: old.get(b) || ''}));
+      // fills in the main device's buttons; switches from other devices stay
+      const main = cfg.btns.filter(e => !e.dev || e.dev === cfg.pad), other = cfg.btns.filter(e => e.dev && e.dev !== cfg.pad);
+      const old = new Map(main.map(e => [e.b, e.label]));
+      const n = (CUR && CUR.buttons.length) || btnCount;
+      cfg.btns = Array.from({length: n}, (_,b) => ({b, label: old.get(b) || '', dev:''})).concat(other);
       renderSwitches(); changed();
     };
     const r = el('div','row'); r.style.marginTop = '10px'; r.append(add, all); swBox.append(r);
@@ -541,13 +572,14 @@ function buildSetup(){
     const r1 = el('div','row');
     const hatOpts = `<option value="-1"${cfg.hat===-1?' selected':''}>None</option><option value="-2"${cfg.hat===-2?' selected':''}>D-pad (buttons 13-16)</option>` +
       axisOpts(cfg.hat);
-    r1.innerHTML = `<label>Hat <select class="h">${hatOpts}</select></label> <button class="ghost dh">Detect</button>
+    r1.innerHTML = `<span class="hdv"></span><label>Hat <select class="h">${hatOpts}</select></label> <button class="ghost dh">Detect</button>
       <label>Panel <select class="bg"><option value="panel"${cfg.bg==='panel'?' selected':''}>Enamel plate</option><option value="clear"${cfg.bg==='clear'?' selected':''}>Instruments only</option></select></label>
       <label><input type="checkbox" class="tr"${cfg.trail?' checked':''}> Stick trail</label>
       <label>Preview size <input type="number" class="pw" min="200" max="1920" value="${cfg.w}" style="width:5em"> × <input type="number" class="ph" min="150" max="1080" value="${cfg.h}" style="width:5em"></label>`;
     btnBox.append(r1);
     r1.querySelector('.h').onchange = e => { cfg.hat = +e.target.value; changed(); };
-    r1.querySelector('.dh').onclick = e => startDetect(h => { cfg.hat = h; renderBtn(); }, e.target, 'hat');
+    if (showDev(cfg.hatDev)) r1.querySelector('.hdv').append(devSelect(cfg, 'hatDev'));
+    r1.querySelector('.dh').onclick = e => startDetect((h, dk) => { cfg.hat = h; cfg.hatDev = devOf(dk); renderBtn(); }, e.target, 'hat');
     r1.querySelector('.bg').onchange = e => { cfg.bg = e.target.value; changed(); };
     r1.querySelector('.tr').onchange = e => { cfg.trail = e.target.checked; changed(); };
     r1.querySelector('.pw').oninput = e => { cfg.w = +e.target.value||460; changed(); };
@@ -570,10 +602,14 @@ function buildSetup(){
     if (cur){
       devSel.value = padKey(cur.id);
       if (!cfg.pad){ cfg.pad = padKey(cur.id); }
-      if (cur.axes.length !== axisCount){ axisCount = cur.axes.length; renderMap(); renderBtn(); }
-      if (cur.buttons.length !== btnCount){ btnCount = cur.buttons.length; renderMap(); renderSwitches(); }
-      buildRaw(cur);
     }
+    const ac = Math.max(0, ...ps.map(q => q.axes.length)), bc = Math.max(0, ...ps.map(q => q.buttons.length));
+    const sig = ps.map(q => q.id).join('|') + '#' + cfg.pad;
+    if (ac && ac !== axisCount || bc && bc !== btnCount || sig !== padSig){
+      if (ac) axisCount = ac; if (bc) btnCount = bc; padSig = sig;
+      renderMap(); renderSwitches(); renderBtn();
+    }
+    buildRaw(ps);
     changed();
   }
   devSel.onchange = () => { cfg.pad = devSel.value; refreshDevices(); };
@@ -584,59 +620,78 @@ function buildSetup(){
   let detecting = null;
   const bvals = p => p.buttons.map(b => b.value || (b.pressed ? 1 : 0));
   function startDetect(apply, btn, kind){
-    const p = currentPad();
-    if (!p){ btn.textContent = 'Press a button on the controller first'; setTimeout(() => btn.textContent = 'Detect', 2000); return; }
+    const ps = pads();
+    if (!ps.length){ btn.textContent = 'Press a button on the controller first'; setTimeout(() => btn.textContent = 'Detect', 2000); return; }
     if (detecting) detecting.btn.textContent = 'Detect';
-    detecting = {apply, btn, kind, base: p.axes.slice(), bbase: bvals(p), t: Date.now()};
+    detecting = {apply, btn, kind, t: Date.now(), base: new Map(ps.map(q => [padKey(q.id), {ax: q.axes.slice(), b: bvals(q)}]))};
     btn.textContent = kind === 'axis' ? 'Move it now' : kind === 'hat' ? 'Press the hat now' : 'Press it now';
   }
-  function checkDetect(p){
+  function checkDetect(){
     const d = detecting;
     if (Date.now() - d.t > 8000){ d.btn.textContent = 'Detect'; detecting = null; return; }
-    let best = -1, bestD = 0;
-    if (d.kind === 'button'){
-      bvals(p).forEach((v,i) => { if (best < 0 && v > 0.5 && d.bbase[i] < 0.5) best = i; });
-      if (best < 0) return;
-      detecting = null; d.apply(best); changed(); return;
+    let hit = null, hitD = 0;   // {i, k}: index and device key
+    for (const p of FRAME){
+      const k = padKey(p.id), base = d.base.get(k);
+      if (!base) continue;      // connected after Detect started
+      const bv = bvals(p);
+      if (d.kind === 'button'){
+        const i = bv.findIndex((v,j) => v > 0.5 && base.b[j] < 0.5);
+        if (i >= 0){ hit = {i, k}; break; }
+        continue;
+      }
+      if (d.kind === 'hat'){
+        let i = p.axes.findIndex((v,j) => base.ax[j] > 1.05 && Math.abs(v) <= 1.05);
+        // gamepads with the standard mapping have no hat axis; their D-pad is buttons 12-15
+        if (i < 0 && bv.slice(12, 16).some((v,j) => v > 0.5 && !(base.b[12+j] > 0.5))) i = -2;
+        if (i !== -1){ hit = {i, k}; break; }
+        continue;
+      }
+      // axis: the biggest movement on any device wins
+      p.axes.forEach((v,j) => {
+        const b = base.ax[j];
+        if (Math.abs(b) <= 1.05 && Math.abs(v) <= 1.05){ const dv = Math.abs(v - b); if (dv > hitD){ hit = {i: j, k}; hitD = dv; } }
+      });
     }
-    p.axes.forEach((v,i) => {
-      const b = d.base[i];
-      if (d.kind === 'hat'){ if (best < 0 && b > 1.05 && Math.abs(v) <= 1.05) best = i; }
-      else if (Math.abs(b) <= 1.05 && Math.abs(v) <= 1.05){ const dv = Math.abs(v - b); if (dv > bestD){ best = i; bestD = dv; } }
-    });
-    // gamepads with the standard mapping have no hat axis; their D-pad is buttons 12-15
-    if (d.kind === 'hat' && best < 0 && bvals(p).slice(12, 16).some((v,k) => v > 0.5 && !(d.bbase[12+k] > 0.5))) best = -2;
-    if (best === -1 || (d.kind === 'axis' && bestD < 0.5)) return;
-    detecting = null; d.apply(best); changed();
+    if (!hit || (d.kind === 'axis' && hitD < 0.5)) return;
+    detecting = null; d.apply(hit.i, hit.k); changed();
   }
 
-  let rawRows = [], rawB = [], rest = [];
-  function buildRaw(p){
-    rawBox.innerHTML=''; rawBtns.innerHTML=''; rawRows=[]; rawB=[];
-    rest = p.axes.slice();
-    p.axes.forEach((_,i) => {
-      const r = el('div','r'); const bar = el('div','bar'); const f = el('i'); bar.append(f);
-      const v = el('span'); r.append(el('span',null,'Axis '+i), bar, v); rawBox.append(r); rawRows.push({r,f,v});
+  let raw = new Map();   // device key -> {rows, btns, rest, n}
+  function buildRaw(ps){
+    rawBox.innerHTML = ''; raw = new Map();
+    ps.forEach(p => {
+      const k = padKey(p.id);
+      if (ps.length > 1) rawBox.append(el('h3', 'rawh', esc(shortName(p.id)) + (k === cfg.pad ? ' (main)' : '')));
+      const grid = el('div','raw'), bb = el('div','rawbtns'); rawBox.append(grid, bb);
+      const st = {rows: [], btns: [], rest: p.axes.slice(), n: p.axes.length};
+      p.axes.forEach((_,i) => {
+        const r = el('div','r'); const bar = el('div','bar'); const f = el('i'); bar.append(f);
+        const v = el('span'); r.append(el('span',null,'Axis '+i), bar, v); grid.append(r); st.rows.push({r,f,v});
+      });
+      p.buttons.forEach((_,i) => { const b = el('div','btn', String(i+1)); bb.append(b); st.btns.push(b); });
+      raw.set(k, st);
     });
-    p.buttons.forEach((_,i) => { const b = el('div','btn', String(i+1)); rawBtns.append(b); rawB.push(b); });
   }
 
   window.addEventListener('gamepadconnected', refreshDevices);
   window.addEventListener('gamepaddisconnected', refreshDevices);
   renderMap(); renderSwitches(); renderBtn(); refreshDevices();
 
-  return function updateRaw(p){
-    if (!p) return;
-    if (p.axes.length !== rawRows.length) { refreshDevices(); return; }
-    p.axes.forEach((v,i) => {
-      const {r,f,v:t} = rawRows[i];
-      const c = Math.max(-1, Math.min(1, v));
-      f.style.width = ((c+1)*50) + '%';
-      t.textContent = v.toFixed(2);
-      r.classList.toggle('moving', Math.abs(v - rest[i]) > 0.15);
+  return function updateRaw(){
+    if (!FRAME.length) return;
+    if (FRAME.length !== raw.size || FRAME.some(p => { const st = raw.get(padKey(p.id)); return !st || st.n !== p.axes.length; })){ refreshDevices(); return; }
+    FRAME.forEach(p => {
+      const st = raw.get(padKey(p.id));
+      p.axes.forEach((v,i) => {
+        const {r,f,v:t} = st.rows[i];
+        const c = Math.max(-1, Math.min(1, v));
+        f.style.width = ((c+1)*50) + '%';
+        t.textContent = v.toFixed(2);
+        r.classList.toggle('moving', Math.abs(v - st.rest[i]) > 0.15);
+      });
+      p.buttons.forEach((b,i) => st.btns[i] && st.btns[i].classList.toggle('on', b.pressed));
     });
-    p.buttons.forEach((b,i) => rawB[i] && rawB[i].classList.toggle('on', b.pressed));
-    if (detecting) checkDetect(p);
+    if (detecting) checkDetect();
   };
 }
 
@@ -646,9 +701,9 @@ if (SETUP){ updateRaw = buildSetup(); }
 else { const host = el('div'); host.style.cssText='width:100%;height:100%'; document.body.append(host); updateOverlay = buildOverlay(host); }
 
 function loop(){
-  const p = currentPad();
-  updateOverlay && updateOverlay(p);
-  updateRaw && updateRaw(p);
+  FRAME = pads(); CUR = currentPad();
+  updateOverlay && updateOverlay();
+  updateRaw && updateRaw();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
